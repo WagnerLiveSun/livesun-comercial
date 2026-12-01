@@ -64,6 +64,10 @@ def test_extrato_saldos_dashboard_e_csv():
         page = client.get('/relatorios-p1/extrato-conta?' + query)
         assert page.status_code == 200
         body = page.get_data(as_text=True)
+        assert 'extrato-tabela' in body and 'extrato-saldo' in body
+        assert 'min-width: 15ch' in body and 'white-space: nowrap' in body
+        assert 'extrato-entidade' in body and 'min-width: 15rem' in body and 'max-width: none' in body
+        assert 'extrato-documento-texto' in body and 'max-width: 14ch' in body and 'title="PAGAMENTO"' in body
         assert '1.200,00' in body and '1.150,00' in body and '1.180,00' in body and '1.105,00' in body
         assert 'PAGAMENTO' in body and 'RECEBIMENTO' in body and 'FUTURO' not in body and 'ABERTO' not in body
         exported = client.get('/relatorios-p1/extrato-conta?' + query + '&formato=csv')
