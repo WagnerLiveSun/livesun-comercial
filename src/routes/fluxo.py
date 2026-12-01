@@ -1,6 +1,6 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify
 from flask_login import login_required, current_user
-from src.models import db, FluxoContaModel
+from src.models import db, FluxoContaModel, Lancamento
 from src.tenant import scoped_query, scoped_get_or_404, tenant_id
 
 fluxo_bp = Blueprint('fluxo', __name__, url_prefix='/fluxo')
@@ -120,6 +120,9 @@ def criar():
 def editar(id):
     """Edit chart of account"""
     conta = scoped_get_or_404(FluxoContaModel, id)
+    if scoped_query(Lancamento).filter_by(fluxo_conta_id=conta.id, fonte='transferencia').first():
+        flash('A conta de fluxo utilizada em transferências não pode ser alterada.', 'warning')
+        return redirect(url_for('fluxo.index'))
     plano_basico = getattr(getattr(current_user, 'empresa', None), 'plano', 'premium') == 'basic'
     
     if request.method == 'POST':
@@ -152,6 +155,9 @@ def editar(id):
 def deletar(id):
     """Delete chart of account"""
     conta = scoped_get_or_404(FluxoContaModel, id)
+    if scoped_query(Lancamento).filter_by(fluxo_conta_id=conta.id, fonte='transferencia').first():
+        flash('A conta de fluxo utilizada em transferências não pode ser desativada.', 'warning')
+        return redirect(url_for('fluxo.index'))
     
     try:
         conta.ativo = False

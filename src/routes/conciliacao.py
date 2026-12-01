@@ -93,6 +93,10 @@ def vincular_item(conciliacao_id, item_id, lancamento_id):
         empresa_id=current_user.empresa_id,
     ).first_or_404()
 
+    if lancamento.fonte == 'transferencia':
+        flash('Transferências não podem ser vinculadas pela conciliação.', 'warning')
+        return redirect(url_for('conciliacao.detalhe', conciliacao_id=conciliacao.id))
+
     if lancamento.conta_banco_id != conciliacao.conta_banco_id:
         flash('O lançamento selecionado não pertence à mesma conta bancária da conciliação.', 'danger')
         return redirect(url_for('conciliacao.detalhe', conciliacao_id=conciliacao.id))

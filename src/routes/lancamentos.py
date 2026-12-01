@@ -1,10 +1,12 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 from flask_login import login_required, current_user
-from src.models import db, Lancamento, Entidade, FluxoContaModel, ContaBanco
+from src.models import db, Lancamento, Entidade, FluxoContaModel, ContaBanco, Empresa, ConciliacaoItem
 from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 from urllib.parse import urlsplit
+import logging
+import re
 from sqlalchemy import or_
 from sqlalchemy.orm import joinedload, selectinload
 from src.services.fluxo_consolidado import consolidar_fluxo_caixa
@@ -12,6 +14,29 @@ from src.services.planos import is_basic_plan, normalize_plan
 from src.tenant import scoped_query, scoped_get_or_404, tenant_id
 
 lancamentos_bp = Blueprint('lancamentos', __name__, url_prefix='/lancamentos')
+
+
+def _bloquear_empresa_transferencia(empresa_id):
+    """Serializa operações de transferência por empresa até o commit."""
+    if db.session.get_bind().dialect.name == 'sqlite':
+        # SQLite ignora FOR UPDATE: obter bloqueio de escrita antes da consulta.
+        db.session.execute(db.update(Empresa).where(Empresa.id == empresa_id).values(id=Empresa.id))
+    else:
+        db.session.query(Empresa.id).filter(Empresa.id == empresa_id).with_for_update().one()
+
+
+def _proximo_documento_transferencia(empresa_id):
+    """Serializa a numeração por empresa até o commit dos dois lançamentos."""
+    _bloquear_empresa_transferencia(empresa_id)
+    # Leitura com bloqueio evita snapshot antigo no MySQL REPEATABLE READ.
+    documentos = (db.session.query(Lancamento.numero_documento)
+                  .filter(Lancamento.empresa_id == empresa_id,
+                          Lancamento.fonte == 'transferencia',
+                          Lancamento.numero_documento.like('TRF-%'))
+                  .with_for_update().all())
+    numeros = [int(match.group(1)) for (documento,) in documentos
+               if (match := re.fullmatch(r'TRF-([0-9]{4,46})', documento or ''))]
+    return f'TRF-{max(numeros, default=0) + 1:04d}'
 
 
 def _return_url():
@@ -50,6 +75,55 @@ def _related_id(model, field, label, original=None):
 
 def _form_options(model, original=None):
     return scoped_query(model).filter(or_(model.ativo.is_(True), model.id == original)).order_by(model.id).all()
+
+
+def _dados_transferencia(origem_original=None, destino_original=None):
+    try:
+        data = datetime.strptime(request.form.get('data') or '', '%Y-%m-%d').date()
+    except ValueError:
+        raise ValueError('Informe uma data válida para a transferência.')
+    valor = _money('valor', 'Valor', positive=True)
+    origem_id = _related_id(ContaBanco, 'origem_id', 'Conta de origem', origem_original)
+    destino_id = _related_id(ContaBanco, 'destino_id', 'Conta de destino', destino_original)
+    if origem_id == destino_id:
+        raise ValueError('As contas de origem e destino devem ser diferentes.')
+    motivo = (request.form.get('motivo') or '').strip()
+    if not motivo or len(motivo) > 1000:
+        raise ValueError('Informe o motivo com até 1000 caracteres.')
+    return data, valor, origem_id, destino_id, motivo
+
+
+def _par_transferencia(id, bloquear=False):
+    """Recupera ambas as pontas, recusando vínculos ausentes ou ambíguos."""
+    if bloquear:
+        _bloquear_empresa_transferencia(tenant_id())
+    lancamento = scoped_get_or_404(Lancamento, id)
+    if lancamento.fonte != 'transferencia' or not lancamento.referencia_banco:
+        raise ValueError('Transferência inválida ou sem referência de vínculo.')
+    query = scoped_query(Lancamento).filter_by(fonte='transferencia', referencia_banco=lancamento.referencia_banco)
+    itens = query.with_for_update().all() if bloquear else query.all()
+    saidas = [item for item in itens if item.fluxo_conta and item.fluxo_conta.tipo == 'P']
+    entradas = [item for item in itens if item.fluxo_conta and item.fluxo_conta.tipo == 'R']
+    if (len(itens) != 2 or len(saidas) != 1 or len(entradas) != 1
+            or saidas[0].numero_documento != entradas[0].numero_documento
+            or saidas[0].conta_banco_id == entradas[0].conta_banco_id):
+        raise ValueError('Transferência com lançamentos inconsistentes; procure o suporte antes de alterá-la.')
+    if any(getattr(saidas[0], campo) != getattr(entradas[0], campo) for campo in (
+        'data_evento', 'data_vencimento', 'data_pagamento', 'valor_real', 'valor_pago', 'status', 'observacoes'
+    )) or saidas[0].status != 'pago':
+        raise ValueError('Transferência com lançamentos inconsistentes; procure o suporte antes de alterá-la.')
+    if scoped_query(ConciliacaoItem).filter(ConciliacaoItem.lancamento_id.in_([item.id for item in itens])).first():
+        raise ValueError('Transferência vinculada à conciliação não pode ser alterada ou excluída.')
+    return saidas[0], entradas[0]
+
+
+def _consolidar_transferencia(referencia):
+    try:
+        consolidar_fluxo_caixa(tenant_id())
+    except Exception:
+        db.session.rollback()
+        logging.exception('Erro ao consolidar fluxo após transferência %s', referencia)
+        flash('A operação foi salva, mas o fluxo consolidado não pôde ser atualizado.', 'warning')
 
 
 def _save_form(lancamento, plano_basico):
@@ -202,6 +276,9 @@ def index():
         except ValueError:
             flash('Data de evento inválida para filtro.', 'warning')
 
+    if select_mode:
+        query = query.filter(or_(Lancamento.fonte.is_(None), Lancamento.fonte != 'transferencia'))
+
     pagination = query.order_by(Lancamento.data_vencimento.desc(), Lancamento.id.desc()).paginate(page=max(page, 1), per_page=20, error_out=False)
     lancamentos = pagination.items
     contas_banco = scoped_query(ContaBanco).filter_by(ativo=True).all()
@@ -260,12 +337,135 @@ def criar():
     )
 
 
+@lancamentos_bp.route('/transferencia', methods=['GET', 'POST'])
+@login_required
+def transferencia():
+    """Registra as duas pontas de uma transferência interna atomicamente."""
+    contas = scoped_query(ContaBanco).filter_by(ativo=True).order_by(ContaBanco.nome).all()
+    if request.method == 'POST':
+        try:
+            data, valor, origem_id, destino_id, motivo = _dados_transferencia()
+
+            referencia = _proximo_documento_transferencia(tenant_id())
+            empresa = current_user.empresa
+            entidade = scoped_query(Entidade).filter_by(cnpj_cpf=empresa.cnpj).first()
+            if not entidade:
+                entidade = Entidade(empresa_id=tenant_id(), nome=empresa.nome,
+                                    cnpj_cpf=empresa.cnpj, tipo='O', ativo=True)
+                db.session.add(entidade)
+                db.session.flush()
+
+            fluxos = []
+            for tipo, codigo, descricao in (
+                ('P', 'TRANSF-S', 'Transferência entre contas - saída'),
+                ('R', 'TRANSF-E', 'Transferência entre contas - entrada'),
+            ):
+                fluxo = scoped_query(FluxoContaModel).filter_by(codigo=codigo, tipo=tipo, descricao=descricao).first()
+                if not fluxo:
+                    fluxo = FluxoContaModel(empresa_id=tenant_id(), codigo=codigo, descricao=descricao,
+                                            tipo=tipo, nivel_analitico=1, ativo=True)
+                    db.session.add(fluxo)
+                    db.session.flush()
+                elif not fluxo.ativo:
+                    fluxo.ativo = True
+                fluxos.append(fluxo)
+
+            for conta_id, fluxo in zip((origem_id, destino_id), fluxos):
+                db.session.add(Lancamento(
+                    empresa_id=tenant_id(), entidade_id=entidade.id, fluxo_conta_id=fluxo.id,
+                    conta_banco_id=conta_id, data_evento=data, data_vencimento=data,
+                    data_pagamento=data, status='pago', valor_real=valor, valor_pago=valor,
+                    valor_imposto=0, valor_outros_custos=0, numero_documento=referencia,
+                    referencia_banco=referencia, fonte='transferencia', observacoes=motivo,
+                ))
+            db.session.commit()
+        except ValueError as exc:
+            db.session.rollback()
+            flash(str(exc), 'danger')
+        except Exception:
+            db.session.rollback()
+            logging.exception('Erro ao registrar transferência')
+            flash('Não foi possível registrar a transferência.', 'danger')
+        else:
+            _consolidar_transferencia(referencia)
+            flash('Transferência registrada com sucesso.', 'success')
+            return redirect(url_for('lancamentos.index'))
+    return render_template('lancamentos/transferencia.html', contas=contas, hoje=date.today().isoformat())
+
+
+@lancamentos_bp.route('/transferencia/<int:id>/editar', methods=['GET', 'POST'])
+@login_required
+def transferencia_editar(id):
+    scoped_get_or_404(Lancamento, id)
+    try:
+        saida, entrada = _par_transferencia(id, bloquear=request.method == 'POST')
+        valores = {'data': saida.data_evento.isoformat(), 'valor': str(saida.valor_real),
+                   'origem_id': str(saida.conta_banco_id), 'destino_id': str(entrada.conta_banco_id),
+                   'motivo': saida.observacoes or ''}
+        documento = saida.numero_documento
+        if request.method == 'POST':
+            data, valor, origem_id, destino_id, motivo = _dados_transferencia(saida.conta_banco_id, entrada.conta_banco_id)
+            for item, conta_id in ((saida, origem_id), (entrada, destino_id)):
+                item.conta_banco_id = conta_id
+                item.data_evento = item.data_vencimento = item.data_pagamento = data
+                item.valor_real = item.valor_pago = valor
+                item.observacoes = motivo
+            db.session.commit()
+            _consolidar_transferencia(documento)
+            flash(f'Transferência {documento} atualizada com sucesso.', 'success')
+            return redirect(_return_url())
+        contas = scoped_query(ContaBanco).filter(or_(ContaBanco.ativo.is_(True), ContaBanco.id.in_([saida.conta_banco_id, entrada.conta_banco_id]))).order_by(ContaBanco.nome).all()
+        return render_template('lancamentos/transferencia.html', contas=contas, valores=valores,
+                               documento=documento, editando=True, return_url=_return_url())
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), 'danger')
+        if request.method == 'GET':
+            return redirect(_return_url())
+        contas = scoped_query(ContaBanco).filter(or_(ContaBanco.ativo.is_(True), ContaBanco.id.in_([saida.conta_banco_id, entrada.conta_banco_id]))).order_by(ContaBanco.nome).all() if 'saida' in locals() else []
+        if not contas:
+            return redirect(_return_url())
+        return render_template('lancamentos/transferencia.html', contas=contas, valores=valores,
+                               documento=documento, editando=True, return_url=_return_url())
+    except Exception:
+        db.session.rollback()
+        logging.exception('Erro ao editar transferência %s', id)
+        flash('Não foi possível editar a transferência.', 'danger')
+        return redirect(_return_url())
+
+
+@lancamentos_bp.route('/transferencia/<int:id>/excluir', methods=['POST'])
+@login_required
+def transferencia_excluir(id):
+    scoped_get_or_404(Lancamento, id)
+    try:
+        saida, entrada = _par_transferencia(id, bloquear=True)
+        documento = saida.numero_documento
+        db.session.delete(saida)
+        db.session.delete(entrada)
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), 'danger')
+    except Exception:
+        db.session.rollback()
+        logging.exception('Erro ao excluir transferência %s', id)
+        flash('Não foi possível excluir a transferência. Verifique se há vínculos com outros registros.', 'danger')
+    else:
+        _consolidar_transferencia(documento)
+        flash(f'Transferência {documento} excluída com sucesso.', 'success')
+    return redirect(_return_url())
+
+
 @lancamentos_bp.route('/<int:id>/editar', methods=['GET', 'POST'])
 @login_required
 def editar(id):
     """Edit lancamento"""
     plano_basico = _is_basic_company_plan()
     lancamento = scoped_get_or_404(Lancamento, id)
+    if lancamento.fonte == 'transferencia':
+        flash('Lançamentos de transferência não podem ser alterados individualmente.', 'warning')
+        return redirect(_return_url())
     entidades = _form_options(Entidade, lancamento.entidade_id)
     contas_fluxo = _form_options(FluxoContaModel, lancamento.fluxo_conta_id)
     contas_banco = _form_options(ContaBanco, lancamento.conta_banco_id)
@@ -303,6 +503,9 @@ def editar(id):
 def pagar(id):
     """Mark lancamento as paid"""
     lancamento = scoped_get_or_404(Lancamento, id)
+    if lancamento.fonte == 'transferencia':
+        flash('Lançamentos de transferência não podem ser alterados individualmente.', 'warning')
+        return redirect(_return_url())
 
     if lancamento.status == 'pago':
         flash('Este lançamento já possui baixa. Use Editar para manutenção.', 'warning')
@@ -333,6 +536,9 @@ def pagar(id):
 def deletar(id):
     """Delete lancamento"""
     lancamento = scoped_get_or_404(Lancamento, id)
+    if lancamento.fonte == 'transferencia':
+        flash('Lançamentos de transferência não podem ser excluídos individualmente.', 'warning')
+        return redirect(_return_url())
     
     try:
         db.session.delete(lancamento)

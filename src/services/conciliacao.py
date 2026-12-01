@@ -26,7 +26,9 @@ def _encontrar_lancamento_correspondente(empresa_id: int, conta_banco_id: int, t
     valor_extrato = _as_decimal(transacao.get('valor'))
     tipo_movimento = transacao.get('tipo_movimento')
 
-    base_query = Lancamento.query.filter_by(empresa_id=empresa_id, conta_banco_id=conta_banco_id)
+    base_query = Lancamento.query.filter_by(empresa_id=empresa_id, conta_banco_id=conta_banco_id).filter(
+        or_(Lancamento.fonte.is_(None), Lancamento.fonte != 'transferencia')
+    )
 
     if referencia:
         lancamento = base_query.filter(Lancamento.referencia_banco == referencia).first()

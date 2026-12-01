@@ -96,9 +96,12 @@
         <i class="fas fa-arrow-left"></i> Voltar para Conciliação
     </a>
     {% else %}
+    <div class="d-flex gap-2">
+    <a href="{{ url_for('lancamentos.transferencia') }}" class="btn btn-outline-primary"><i class="fas fa-exchange-alt"></i> Transferência entre contas</a>
     <a href="{{ url_for('lancamentos.criar') }}" class="btn ls-btn-primary">
         <i class="fas fa-plus"></i> Novo Lançamento
     </a>
+    </div>
     {% endif %}
 </div>
 
@@ -204,6 +207,16 @@
                                 <i class="fas fa-link"></i> Vincular
                             </button>
                         </form>
+                        {% elif lancamento.fonte == 'transferencia' %}
+                        <div class="lancamentos-actions" role="group" aria-label="Ações da transferência {{ lancamento.numero_documento }}">
+                            <span class="badge bg-info text-dark" title="{{ lancamento.observacoes }}">Transferência</span>
+                            <a href="{{ url_for('lancamentos.transferencia_editar', id=lancamento.id, next=return_url) }}" class="btn btn-sm btn-outline-primary" title="Editar as duas pontas">Editar</a>
+                            <form method="POST" action="{{ url_for('lancamentos.transferencia_excluir', id=lancamento.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="next" value="{{ return_url }}">
+                                <button type="submit" class="btn btn-sm btn-outline-danger" onclick="return confirm('Excluir a transferência completa? As movimentações das duas contas serão removidas.')">Excluir</button>
+                            </form>
+                        </div>
                         {% else %}
                         <div class="lancamentos-actions" role="group" aria-label="Ações do lançamento {{ lancamento.numero_documento }}">
                             <a href="{{ url_for('lancamentos.editar', id=lancamento.id, next=return_url) }}" class="btn btn-sm btn-outline-primary" title="Editar lançamento">

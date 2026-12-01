@@ -71,6 +71,9 @@ ENDPOINT_PERMISSION_MAP = {
 
     'lancamentos.index': 'lancamentos',
     'lancamentos.criar': 'lancamentos',
+    'lancamentos.transferencia': 'lancamentos',
+    'lancamentos.transferencia_editar': 'lancamentos',
+    'lancamentos.transferencia_excluir': 'lancamentos',
     'lancamentos.editar': 'lancamentos',
     'lancamentos.pagar': 'lancamentos',
     'lancamentos.deletar': 'lancamentos',

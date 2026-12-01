@@ -47,7 +47,7 @@ for name, module, level in (
 _register('entidades', 'index criar editar ver deletar api_search', 'entidades', 'entidades')
 _register('fluxo', 'index criar editar deletar api_search', 'financeiro', 'fluxo', 2)
 _register('contas_banco', 'index criar editar ver deletar api_search', 'financeiro', 'contas_banco')
-_register('lancamentos', 'index criar editar pagar deletar', 'financeiro', 'lancamentos')
+_register('lancamentos', 'index criar editar pagar deletar transferencia transferencia_editar transferencia_excluir', 'financeiro', 'lancamentos')
 _register('cobrancas_bancarias', 'index gerar enviar_email enviar_email_lote cancelar inter_pdf inter_enviar_email inter_cancelar', 'financeiro', 'cobrancas_bancarias')
 _register('asaas_boleto', 'gerar', 'financeiro', 'cobrancas_bancarias')
 _register('asaas_boleto', 'webhook', None, 'cobrancas_bancarias')

@@ -88,6 +88,9 @@ PLAN_ENDPOINT_MIN_LEVEL = {
     # Lancamentos
     'lancamentos.index': 1,
     'lancamentos.criar': 1,
+    'lancamentos.transferencia': 1,
+    'lancamentos.transferencia_editar': 1,
+    'lancamentos.transferencia_excluir': 1,
     'lancamentos.editar': 1,
     'lancamentos.pagar': 1,
     'lancamentos.deletar': 1,
