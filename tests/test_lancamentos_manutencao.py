@@ -3,6 +3,7 @@ import unittest
 from datetime import date
 from decimal import Decimal
 from urllib.parse import quote
+from unittest.mock import patch
 
 # src.app cria também uma instância global na importação. Isolar essa
 # inicialização antes do import evita usar o banco configurado no .env.
@@ -12,7 +13,7 @@ config['development'].SQLALCHEMY_ENGINE_OPTIONS = {'pool_pre_ping': True}
 config['development'].ASAAS_ENABLED = False
 
 from src.app import create_app
-from src.models import db, Empresa, User, Entidade, FluxoContaModel, ContaBanco, Lancamento
+from src.models import db, Empresa, User, Entidade, FluxoContaModel, ContaBanco, Lancamento, FluxoCaixaPrevisto, FluxoCaixaRealizado
 
 
 class LancamentosManutencaoTestCase(unittest.TestCase):
@@ -103,6 +104,41 @@ class LancamentosManutencaoTestCase(unittest.TestCase):
         db.session.refresh(self.lancamento)
         self.assertEqual(self.lancamento.numero_documento, 'DOC-EDITADO')
         self.assertEqual(self.lancamento.fluxo_conta_id, self.fluxo.id)
+
+    def test_edicao_e_baixa_com_saldo_inicial_nulo(self):
+        self.conta.saldo_inicial = None
+        db.session.commit()
+        response = self.client.post(self.edit_url, data=self.form(valor_real='123.45'))
+        self.assertEqual(response.status_code, 302)
+        previsto = FluxoCaixaPrevisto.query.filter_by(empresa_id=self.empresa.id, conta_banco_id=self.conta.id).one()
+        self.assertEqual(previsto.saldo_anterior, Decimal('0.00'))
+        self.assertEqual(previsto.saldo_previsto, Decimal('123.45'))
+        response = self.client.post(self.pay_url, data={'data_pagamento': '2026-11-12', 'valor_pago': '123.45'})
+        self.assertEqual(response.status_code, 302)
+        realizado = FluxoCaixaRealizado.query.filter_by(empresa_id=self.empresa.id, conta_banco_id=self.conta.id).one()
+        self.assertEqual(realizado.saldo_anterior, Decimal('0.00'))
+        self.assertEqual(realizado.saldo_atual, Decimal('123.45'))
+        self.assertIsNone(self.conta.saldo_inicial)
+
+    def test_falha_apos_exclusao_consolidado_reverte_edicao_e_preserva_fluxo(self):
+        self.client.post(self.edit_url, data=self.form(numero_documento='DOC-SALVO'))
+        from src.services import fluxo_consolidado
+        # Falha após exclusão dos consolidados, durante o recálculo.
+        with patch.object(fluxo_consolidado.FluxoCaixaPrevisto, '__init__', side_effect=RuntimeError('falha simulada')):
+            response = self.client.post(self.edit_url, data=self.form(numero_documento='NAO-SALVAR'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.lancamento.numero_documento, 'DOC-SALVO')
+        self.assertEqual(FluxoCaixaPrevisto.query.filter_by(empresa_id=self.empresa.id).count(), 1)
+
+    def test_falha_consolidacao_reverte_criacao_baixa_e_exclusao(self):
+        with patch('src.routes.lancamentos.consolidar_fluxo_caixa', side_effect=RuntimeError('falha simulada')):
+            response = self.client.post('/lancamentos/novo', data=self.form(numero_documento='NAO-CRIAR'))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(Lancamento.query.filter_by(numero_documento='NAO-CRIAR').count(), 0)
+            self.client.post(self.pay_url, data={'data_pagamento': '2026-11-12', 'valor_pago': '100'})
+            self.assertEqual(self.lancamento.status, 'aberto')
+            self.client.post(f'/lancamentos/{self.lancamento.id}/deletar')
+            self.assertIsNotNone(self.lancamento)
 
     def test_cadastros_inativos_vinculados_continuam_editaveis(self):
         self.entidade.ativo = self.fluxo.ativo = self.conta.ativo = False

@@ -4,12 +4,12 @@ from src.models import db, Lancamento, FluxoContaModel, ContaBanco, FluxoCaixaRe
 from datetime import datetime, timezone
 
 
-def consolidar_fluxo_caixa(empresa_id=None):
+def consolidar_fluxo_caixa(empresa_id=None, commit=True):
     """Consolidate cash flow per company.
 
     If `empresa_id` is provided, only that company's consolidated rows are
     recalculated. Otherwise the function iterates all companies present in
-    `Lancamento`.
+    `Lancamento`. Com commit=False, a transação fica sob controle do chamador.
     """
     # Determine companies to process
     if empresa_id:
@@ -24,7 +24,6 @@ def consolidar_fluxo_caixa(empresa_id=None):
         # Remove previous consolidated rows only for this company
         FluxoCaixaRealizado.query.filter_by(empresa_id=empresa_id).delete()
         FluxoCaixaPrevisto.query.filter_by(empresa_id=empresa_id).delete()
-        db.session.commit()
 
         # Load only active accounts/flows for this company
         contas_fluxo = FluxoContaModel.query.filter_by(ativo=True, empresa_id=empresa_id).all()
@@ -61,7 +60,7 @@ def consolidar_fluxo_caixa(empresa_id=None):
         # Grava realizado
         for (fluxo_conta_id, conta_banco_id), valores in saldos_realizado.items():
             conta_banco = ContaBanco.query.get(conta_banco_id)
-            saldo_anterior = conta_banco.saldo_inicial if conta_banco else Decimal('0.00')
+            saldo_anterior = (conta_banco.saldo_inicial if conta_banco else None) or Decimal('0.00')
             saldo_atual = saldo_anterior + valores['valor_recebido'] - valores['valor_pago']
             data_consolidado = valores['datas'][-1] if valores['datas'] else datetime.now(timezone.utc).date()
             consolidado = FluxoCaixaRealizado(
@@ -79,7 +78,7 @@ def consolidar_fluxo_caixa(empresa_id=None):
         # Grava previsto
         for (fluxo_conta_id, conta_banco_id), valores in saldos_previsto.items():
             conta_banco = ContaBanco.query.get(conta_banco_id)
-            saldo_anterior = conta_banco.saldo_inicial if conta_banco else Decimal('0.00')
+            saldo_anterior = (conta_banco.saldo_inicial if conta_banco else None) or Decimal('0.00')
             saldo_previsto = saldo_anterior + valores['valor_previsto_recebido'] - valores['valor_previsto_pago']
             data_consolidado = valores['datas'][-1] if valores['datas'] else datetime.now(timezone.utc).date()
             previsto = FluxoCaixaPrevisto(
@@ -94,6 +93,7 @@ def consolidar_fluxo_caixa(empresa_id=None):
             )
             db.session.add(previsto)
 
+    if commit:
         db.session.commit()
 
 # Para uso: from src.services.fluxo_consolidado import consolidar_fluxo_caixa
