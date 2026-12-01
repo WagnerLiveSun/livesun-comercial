@@ -861,6 +861,7 @@
                     {% if has_activity('financeiro') %}
                     <li class="ls-sidebar-group-label">Financeiro</li>
                     {% if can_access_endpoint('relatorios_p1.saldo_contas') %}<li><a class="ls-sidebar-link {% if request.endpoint == 'relatorios_p1.saldo_contas' %}active{% endif %}" href="{{ url_for('relatorios_p1.saldo_contas') }}"><i class="fas fa-university"></i> Saldo por Conta</a></li>{% endif %}
+                    {% if can_access_endpoint('relatorios_p1.extrato_conta') %}<li><a class="ls-sidebar-link {% if request.endpoint == 'relatorios_p1.extrato_conta' %}active{% endif %}" href="{{ url_for('relatorios_p1.extrato_conta') }}"><i class="fas fa-list-alt"></i> Extrato por Conta</a></li>{% endif %}
                     {% if can_access_endpoint('relatorios_p1.fluxo_categorias') %}<li><a class="ls-sidebar-link {% if request.endpoint == 'relatorios_p1.fluxo_categorias' %}active{% endif %}" href="{{ url_for('relatorios_p1.fluxo_categorias') }}"><i class="fas fa-stream"></i> Receitas/Despesas</a></li>{% endif %}
                     {% endif %}
                     {% if has_activity('servicos') %}

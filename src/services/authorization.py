@@ -103,7 +103,7 @@ for names, permission in (
 for names, module, level in (
     ('usuarios', 'usuarios', 1), ('entidades', 'entidades', 1),
     ('clientes_comissao', 'entidades', 2), ('orcamentos', 'propostas', 1),
-    ('pedidos estoque compras', 'comercial', 2), ('saldo_contas', 'financeiro', 1),
+    ('pedidos estoque compras', 'comercial', 2), ('saldo_contas extrato_conta', 'financeiro', 1),
     ('fluxo_categorias', 'financeiro', 2), ('nfse', 'servicos', 2),
     ('locacao_pecas locacao_contratos locacao_manutencao', 'locacao', 2),
     ('contratos', 'contratos', 1),

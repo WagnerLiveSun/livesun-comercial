@@ -13,7 +13,7 @@ import io
 from datetime import date, datetime
 from decimal import Decimal
 
-from flask import Blueprint, Response, render_template, request
+from flask import Blueprint, Response, render_template, request, abort
 from flask_login import current_user, login_required
 
 from src.models import (
@@ -31,6 +31,7 @@ from src.models import (
 from src.models.contratos import Contrato
 from src.models.locacao import LocacaoContrato, LocacaoManutencao, LocacaoPeca
 from src.access_control import require_permission
+from src.services.saldos_conta import saldos_contas, extrato_conta as calcular_extrato
 
 relatorios_p1_bp = Blueprint('relatorios_p1', __name__, url_prefix='/relatorios-p1')
 
@@ -497,40 +498,92 @@ def saldo_contas():
         query = query.filter(ContaBanco.id == conta_f)
 
     contas = query.order_by(ContaBanco.nome.asc()).all()
+    saldos = saldos_contas(eid, contas, date.today())
     headers = ['Conta', 'Banco', 'Saldo Inicial', 'Entradas', 'Saídas',
                'Saldo Atual', 'Principal']
     rows = []
     for c in contas:
-        lanc = Lancamento.query.filter_by(empresa_id=eid, conta_banco_id=c.id).all()
-        entradas = Decimal('0')
-        saidas = Decimal('0')
-        for l in lanc:
-            if l.status != 'pago':
-                continue
-            valor = _numero(l.valor_pago)
-            if _is_pagamento(l):
-                saidas += valor
-            else:
-                entradas += valor
-        saldo = _numero(c.saldo_inicial) + entradas - saidas
+        valores = saldos[c.id]
         rows.append([
             c.nome,
             c.banco,
             _brl(c.saldo_inicial),
-            _brl(entradas),
-            _brl(saidas),
-            _brl(saldo),
+            _brl(valores['entradas']),
+            _brl(valores['saidas']),
+            _brl(valores['saldo']),
             'Sim' if c.is_principal else 'Não',
         ])
     saldo_total = sum((_numero(c.saldo_inicial) for c in contas), Decimal('0'))
-    totals = [('Contas', str(len(contas))), ('Saldo inicial total', _brl(saldo_total))]
+    totals = [('Contas', str(len(contas))), ('Saldo inicial total', _brl(saldo_total)),
+              ('Saldo atual total', _brl(sum((saldos[c.id]['saldo'] for c in contas), Decimal('0'))))]
+    sem_data = Lancamento.query.filter(Lancamento.empresa_id == eid, Lancamento.status == 'pago',
+                                       Lancamento.data_pagamento.is_(None),
+                                       Lancamento.conta_banco_id.in_([c.id for c in contas])).count()
+    if sem_data:
+        totals.append(('Pagos sem data — não incluídos', str(sem_data)))
     fields = [
         {'name': 'conta', 'label': 'Conta (ID)', 'type': 'number',
          'value': str(conta_f) if conta_f else ''},
     ]
     return _render('saldo-contas', 'Relatório — Saldo por Conta Bancária',
-                   'Financeiro · Saldo inicial + movimentações realizadas.',
+                   'Financeiro · Saldo inicial + movimentações realizadas até hoje; inclui contas inativas.',
                    headers, rows, fields, totals)
+
+
+@relatorios_p1_bp.route('/extrato-conta')
+@login_required
+@require_permission('relatorios')
+def extrato_conta():
+    eid = _empresa_id()
+    hoje = date.today()
+    contas = ContaBanco.query.filter_by(empresa_id=eid).order_by(ContaBanco.nome).all()
+    conta_id = request.args.get('conta_id', type=int)
+    inicio_raw = request.args.get('data_inicio', hoje.replace(day=1).isoformat())
+    fim_raw = request.args.get('data_fim', hoje.isoformat())
+    try:
+        inicio, fim = date.fromisoformat(inicio_raw), date.fromisoformat(fim_raw)
+    except (TypeError, ValueError):
+        inicio = fim = None
+    erro = None
+    conta = None
+    anterior = saldo_final = None
+    linhas = []
+    sem_data = 0
+    if request.args.get('conta_id') and not conta_id:
+        abort(404)
+    if conta_id:
+        conta = ContaBanco.query.filter_by(id=conta_id, empresa_id=eid).first_or_404()
+        sem_data = Lancamento.query.filter_by(empresa_id=eid, conta_banco_id=conta.id, status='pago', data_pagamento=None).count()
+        if not inicio or not fim or inicio > fim:
+            erro = 'Informe um período válido; a data inicial não pode ser posterior à final.'
+        else:
+            anterior, linhas, saldo_final = calcular_extrato(eid, conta, inicio, fim)
+    if request.args.get('formato') == 'csv':
+        if not conta or erro:
+            abort(400)
+        def texto_seguro(valor):
+            valor = str(valor or '')
+            return "'" + valor if valor.lstrip().startswith(('=', '+', '-', '@')) else valor
+        buffer = io.StringIO(newline='')
+        writer = csv.writer(buffer, delimiter=';', lineterminator='\r\n')
+        if sem_data:
+            writer.writerow(['Aviso', f'{sem_data} lançamento(s) pagos sem data não incluídos'])
+        writer.writerow(['Data', 'Tipo', 'Cliente/Fornecedor', 'Documento', 'Valor', 'Saldo'])
+        writer.writerow(['', 'Saldo anterior', '', '', '', f'{anterior:.2f}'.replace('.', ',')])
+        for linha in linhas:
+            item = linha['lancamento']
+            valor = linha['valor'] if linha['tipo'] == 'R' else -linha['valor']
+            tipo = 'Recebimento' if linha['tipo'] == 'R' else 'Pagamento'
+            if item.fonte == 'transferencia':
+                tipo += ' (transferência)'
+            writer.writerow([_datad(item.data_pagamento), tipo,
+                             texto_seguro(item.entidade.nome if item.entidade else ''), texto_seguro(item.numero_documento),
+                             f'{valor:.2f}'.replace('.', ','), f"{linha['saldo']:.2f}".replace('.', ',')])
+        writer.writerow(['', 'Saldo final', '', '', '', f'{saldo_final:.2f}'.replace('.', ',')])
+        return Response('\ufeff' + buffer.getvalue(), mimetype='text/csv; charset=utf-8',
+                        headers={'Content-Disposition': 'attachment; filename=extrato_conta.csv'})
+    return render_template('relatorios/extrato_conta.html', contas=contas, conta=conta, inicio=inicio_raw,
+                           fim=fim_raw, erro=erro, anterior=anterior, linhas=linhas, saldo_final=saldo_final, sem_data=sem_data)
 
 
 @relatorios_p1_bp.route('/fluxo-categorias')
@@ -564,7 +617,7 @@ def fluxo_categorias():
         g = grupos[key]
         if l.status == 'pago':
             g['realizado'] += _numero(l.valor_pago)
-        else:
+        elif l.status in ('aberto', 'vencido'):
             g['previsto'] += _numero(l.valor_real)
 
     headers = ['Código', 'Categoria', 'Tipo', 'Previsto', 'Realizado', 'Saldo']

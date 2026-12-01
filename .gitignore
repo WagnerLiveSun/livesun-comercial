@@ -109,6 +109,7 @@ tests/
 !/tests/test_bind_csrf.py
 !/tests/test_lancamentos_manutencao.py
 !/tests/test_transferencias.py
+!/tests/test_extrato_conta.py
 !/tests/test_inter_bolepix_pdf.py
 !/tests/test_cobrancas_bancarias_acoes.py
 !/src/tests/

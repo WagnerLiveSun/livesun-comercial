@@ -112,6 +112,7 @@ ENDPOINT_PERMISSION_MAP = {
     'relatorios_p1.orcamentos': 'relatorios',
     'relatorios_p1.compras': 'relatorios',
     'relatorios_p1.saldo_contas': 'relatorios',
+    'relatorios_p1.extrato_conta': 'relatorios',
     'relatorios_p1.fluxo_categorias': 'relatorios',
     'relatorios_p1.nfse': 'relatorios',
     'relatorios_p1.locacao_pecas': 'relatorios',

@@ -1,0 +1,25 @@
+{% extends 'layout.html' %}
+{% block title %}Extrato por Conta{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <h2 class="fw-bold ls-page-title">Extrato por Conta</h2>
+    {% if conta and not erro %}<a class="btn btn-outline-success" href="{{ url_for('relatorios_p1.extrato_conta', conta_id=conta.id, data_inicio=inicio, data_fim=fim, formato='csv') }}"><i class="fas fa-file-csv"></i> Exportar CSV</a>{% endif %}
+</div>
+<div class="ls-card p-3 mb-3">
+    <form method="get" class="row g-3 align-items-end">
+        <div class="col-md-5"><label for="conta_id" class="form-label">Conta</label><select id="conta_id" name="conta_id" class="form-select" required><option value="">Selecione</option>{% for c in contas %}<option value="{{ c.id }}" {% if conta and conta.id == c.id %}selected{% endif %}>{{ c.nome }} — {{ c.banco }}{% if not c.ativo %} (inativa){% endif %}</option>{% endfor %}</select></div>
+        <div class="col-md-3"><label for="data_inicio" class="form-label">Data inicial</label><input id="data_inicio" name="data_inicio" type="date" class="form-control" value="{{ inicio }}" required></div>
+        <div class="col-md-3"><label for="data_fim" class="form-label">Data final</label><input id="data_fim" name="data_fim" type="date" class="form-control" value="{{ fim }}" required></div>
+        <div class="col-md-1"><button class="btn ls-btn-primary" type="submit">Consultar</button></div>
+    </form>
+</div>
+{% if erro %}<div class="alert alert-danger">{{ erro }}</div>{% endif %}
+{% if conta and not erro %}
+{% if sem_data %}<div class="alert alert-warning">Existem {{ sem_data }} lançamento(s) pagos sem data de pagamento nesta conta. Eles não foram incluídos no saldo ou no extrato; revise suas baixas.</div>{% endif %}
+<div class="ls-card p-3 mb-3"><strong>{{ conta.nome }}</strong> — {{ conta.banco }} | Saldo anterior: <strong>R$ {{ anterior|brl }}</strong> | Saldo final: <strong>R$ {{ saldo_final|brl }}</strong><p class="text-muted mb-0 small">Movimentos realizados por data de pagamento. No mesmo dia, a ordem é pelo número interno do lançamento; o horário bancário não é registrado.</p></div>
+{% if conta.saldo_inicial is none %}<div class="alert alert-warning">A conta não tem saldo inicial informado; o cálculo considera zero. Confira o cadastro da conta.</div>{% endif %}
+<div class="ls-card p-3"><div class="table-responsive"><table class="table table-hover ls-theme-table"><thead><tr><th>Data</th><th>Tipo</th><th>Cliente / Fornecedor</th><th>Documento</th><th class="text-end">Valor</th><th class="text-end">Saldo</th></tr></thead><tbody>
+{% for linha in linhas %}<tr><td>{{ linha.lancamento.data_pagamento.strftime('%d/%m/%Y') }}</td><td>{{ 'Recebimento' if linha.tipo == 'R' else 'Pagamento' }}{% if linha.lancamento.fonte == 'transferencia' %} (transferência){% endif %}</td><td>{{ linha.lancamento.entidade.nome if linha.lancamento.entidade else '-' }}</td><td>{{ linha.lancamento.numero_documento or '-' }}</td><td class="text-end">{% if linha.tipo == 'P' %}-{% endif %}R$ {{ linha.valor|brl }}</td><td class="text-end">R$ {{ linha.saldo|brl }}</td></tr>{% else %}<tr><td colspan="6" class="text-center text-muted">Nenhuma movimentação realizada no período.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% elif not erro %}<p class="text-muted">Selecione uma conta e o período para consultar.</p>{% endif %}
+{% endblock %}

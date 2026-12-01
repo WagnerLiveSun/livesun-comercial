@@ -10,6 +10,7 @@ from sqlalchemy import case, func
 
 from src.models import ContaBanco, FluxoContaModel, Lancamento
 from src.tenant import scoped_query, tenant_id
+from src.services.saldos_conta import saldos_contas
 
 
 def _period_start(data_ref: date, agrupar_por: str) -> date:
@@ -71,9 +72,10 @@ def gerar_relatorio_fluxo(
 ) -> dict:
     empresa_scope = tenant_id() if tenant_id() else empresa_id
 
-    data_ref_expr = func.coalesce(Lancamento.data_vencimento, Lancamento.data_evento)
+    data_ref_expr = case((Lancamento.status == 'pago', Lancamento.data_pagamento),
+                         else_=Lancamento.data_vencimento)
     valor_previsto_expr = func.sum(
-        case((Lancamento.status == 'aberto', Lancamento.valor_real), else_=0)
+        case((Lancamento.status.in_(['aberto', 'vencido']), Lancamento.valor_real), else_=0)
     )
     valor_realizado_expr = func.sum(
         case((Lancamento.status == 'pago', Lancamento.valor_pago), else_=0)
@@ -97,6 +99,7 @@ def gerar_relatorio_fluxo(
             ContaBanco.saldo_inicial.label('valor_disponivel'),
         )
         .filter(Lancamento.empresa_id == empresa_scope)
+        .filter(Lancamento.status.in_(['aberto', 'vencido', 'pago']))
         .filter(data_ref_expr.between(data_inicio, data_fim))
     )
 
@@ -167,8 +170,11 @@ def gerar_relatorio_fluxo(
             contas_periodo_fluxo[key].add((int(conta_id), saldo_disp))
             contas_disponiveis_unicas.add((int(conta_id), saldo_disp))
 
+    ids_contas = {conta_id for conta_id, _ in contas_disponiveis_unicas}
+    contas_banco_saldo = scoped_query(ContaBanco).filter(ContaBanco.id.in_(ids_contas)).all()
+    saldos_atuais = saldos_contas(empresa_scope, contas_banco_saldo, date.today())
     for key, item in por_periodo_fluxo.items():
-        item['disponivel'] = sum((saldo for _, saldo in contas_periodo_fluxo.get(key, set())), Decimal('0.00'))
+        item['disponivel'] = sum((saldos_atuais[conta_id]['saldo'] for conta_id, _ in contas_periodo_fluxo.get(key, set()) if conta_id in saldos_atuais), Decimal('0.00'))
         item['desvio'] = item['realizado'] - item['previsto']
         item['desvio_pct'] = (item['desvio'] / item['previsto'] * Decimal('100')) if item['previsto'] != 0 else Decimal('0.00')
 
@@ -184,7 +190,7 @@ def gerar_relatorio_fluxo(
         'total_realizado_p': Decimal('0.00'),
         'saldo_previsto': Decimal('0.00'),
         'saldo_realizado': Decimal('0.00'),
-        'saldo_disponivel': sum((saldo for _, saldo in contas_disponiveis_unicas), Decimal('0.00')),
+        'saldo_disponivel': sum((dados['saldo'] for dados in saldos_atuais.values()), Decimal('0.00')),
         'desvio_total': Decimal('0.00'),
     }
     por_data: dict[str, dict] = {}

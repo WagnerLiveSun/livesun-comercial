@@ -50,7 +50,7 @@ def consolidar_fluxo_caixa(empresa_id=None, commit=True):
                 else:
                     saldos_realizado[key]['valor_recebido'] += lanc.valor_pago or Decimal('0.00')
                 saldos_realizado[key]['datas'].append(lanc.data_pagamento or lanc.data_evento)
-            else:
+            elif lanc.status in ('aberto', 'vencido'):
                 if lanc.fluxo_conta and lanc.fluxo_conta.tipo == 'P':
                     saldos_previsto[key]['valor_previsto_pago'] += lanc.valor_real or Decimal('0.00')
                 else:
