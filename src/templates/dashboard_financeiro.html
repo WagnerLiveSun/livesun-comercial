@@ -70,6 +70,26 @@
     </div>
 </div>
 
+<div class="d-flex justify-content-between align-items-baseline flex-wrap gap-2 mb-2">
+    <h5 class="ls-page-title mb-0">Saldo por conta</h5>
+    <small class="text-muted">Até {{ data_saldo.strftime('%d/%m/%Y') }} · contas ativas</small>
+</div>
+{% if saldos_por_conta %}
+<div class="row mb-4" aria-label="Saldos por conta">
+    {% for item in saldos_por_conta %}
+    <div class="col-md-6 col-lg-3 mb-3">
+        <div class="ls-card p-4 h-100">
+            <p class="text-muted mb-1">{{ item.conta.tipo or 'Conta bancária' }}{% if item.conta.tipo != 'Caixa' %} · {{ item.conta.banco }}{% endif %}</p>
+            <h6 class="ls-page-title text-break mb-2">{{ item.conta.nome }}</h6>
+            <h4 class="fw-bold mb-0 text-break {{ 'text-danger' if item.saldo < 0 else '' }}">R$ {{ item.saldo|brl }}</h4>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<p class="text-muted mb-4">Nenhuma conta ativa cadastrada.</p>
+{% endif %}
+
 <!-- Previsão Diária -->
 <div class="row mb-4">
     <div class="col-md-4 mb-3">

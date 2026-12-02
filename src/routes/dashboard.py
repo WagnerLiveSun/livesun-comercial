@@ -188,9 +188,10 @@ def financeiro():
             Lancamento.data_vencimento < hoje
         ).count()
         total_contas_banco = ContaBanco.query.filter_by(empresa_id=empresa_id, ativo=True).count()
-        contas_ativas = ContaBanco.query.filter_by(empresa_id=empresa_id, ativo=True).all()
+        contas_ativas = ContaBanco.query.filter_by(empresa_id=empresa_id, ativo=True).order_by(ContaBanco.nome.asc(), ContaBanco.id.asc()).all()
         saldos = saldos_contas(empresa_id, contas_ativas, hoje)
         saldo_total = sum((saldos[c.id]['saldo'] for c in contas_ativas), Decimal('0.00'))
+        saldos_por_conta = [{'conta': conta, 'saldo': saldos[conta.id]['saldo']} for conta in contas_ativas]
         pagos_sem_data = Lancamento.query.filter(
             Lancamento.empresa_id == empresa_id, Lancamento.status == 'pago',
             Lancamento.data_pagamento.is_(None), Lancamento.conta_banco_id.in_([c.id for c in contas_ativas])
@@ -308,6 +309,8 @@ def financeiro():
             contas_receber_aberto=contas_receber_aberto,
             total_contas_banco=total_contas_banco,
             saldo_total=saldo_total,
+            saldos_por_conta=saldos_por_conta,
+            data_saldo=hoje,
             pagos_sem_data=pagos_sem_data,
             pagar_previsto_hoje=pagar_previsto_hoje,
             receber_previsto_hoje=receber_previsto_hoje,

@@ -27,13 +27,15 @@ def test_extrato_saldos_dashboard_e_csv():
         db.session.add_all([empresa, outra]); db.session.flush()
         usuario = User(empresa_id=empresa.id, username='extrato', email='extrato@test.local', full_name='Teste', is_active=True, is_admin=True, role='admin')
         usuario.set_password('senha-teste')
-        conta = ContaBanco(empresa_id=empresa.id, nome='Conta principal', banco='Banco', agencia='1', numero_conta='1', saldo_inicial=1000, ativo=True)
+        conta = ContaBanco(empresa_id=empresa.id, nome='Conta principal', banco='Banco', agencia='1', numero_conta='1', saldo_inicial=1000, ativo=True, tipo='Conta Corrente')
+        caixa = ContaBanco(empresa_id=empresa.id, nome='Caixa da empresa', banco='Caixa', agencia='1', numero_conta='4', saldo_inicial=75, ativo=True, tipo='Caixa')
+        poupanca = ContaBanco(empresa_id=empresa.id, nome='Poupança empresa', banco='Banco', agencia='1', numero_conta='5', saldo_inicial=25, ativo=True, tipo='Conta Poupança')
         inativa = ContaBanco(empresa_id=empresa.id, nome='Conta inativa', banco='Banco', agencia='1', numero_conta='2', saldo_inicial=200, ativo=False)
         externa = ContaBanco(empresa_id=outra.id, nome='Conta externa', banco='Banco', agencia='1', numero_conta='3', saldo_inicial=5000, ativo=True)
         rece = FluxoContaModel(empresa_id=empresa.id, codigo='1.1', descricao='Recebimento', tipo='R', nivel_analitico=1, ativo=True)
         paga = FluxoContaModel(empresa_id=empresa.id, codigo='2.1', descricao='Pagamento', tipo='P', nivel_analitico=1, ativo=True)
         entidade = Entidade(empresa_id=empresa.id, nome='Cliente; teste', tipo='C', cnpj_cpf='12121212000113', ativo=True)
-        db.session.add_all([usuario, conta, inativa, externa, rece, paga, entidade]); db.session.flush()
+        db.session.add_all([usuario, conta, caixa, poupanca, inativa, externa, rece, paga, entidade]); db.session.flush()
         hoje = date.today(); inicio = hoje.replace(day=1); antes = inicio - timedelta(days=1)
         def adicionar(conta_obj, fluxo, dia, valor, status='pago', documento='DOC', vencimento=None):
             item = Lancamento(empresa_id=empresa.id, entidade_id=entidade.id, fluxo_conta_id=fluxo.id,
@@ -51,7 +53,7 @@ def test_extrato_saldos_dashboard_e_csv():
         adicionar(conta, rece, hoje + timedelta(days=1), 999, documento='FUTURO')
         adicionar(inativa, paga, hoje, 100, documento='INATIVA')
         db.session.commit()
-        conta_id, externa_id, empresa_id, user_id = conta.id, externa.id, empresa.id, usuario.id
+        conta_id, externa_id, empresa_id, user_id, caixa_id = conta.id, externa.id, empresa.id, usuario.id, caixa.id
         anterior, linhas, final = extrato_conta(empresa_id, conta, inicio, hoje)
         assert anterior == Decimal('1200.00')
         assert [x['saldo'] for x in linhas] == [Decimal('1150.00'), Decimal('1180.00'), Decimal('1105.00')]
@@ -77,15 +79,28 @@ def test_extrato_saldos_dashboard_e_csv():
         assert client.get(f'/relatorios-p1/extrato-conta?conta_id={externa_id}&data_inicio={inicio}&data_fim={hoje}').status_code == 404
         assert client.get(f'/relatorios-p1/extrato-conta?conta_id={conta_id}&data_inicio=2026-02-30&data_fim={hoje}&formato=csv').status_code == 400
         saldo_page = client.get('/relatorios-p1/saldo-contas').get_data(as_text=True)
-        assert '1.105,00' in saldo_page and '1.205,00' in saldo_page
+        assert '1.105,00' in saldo_page and '1.305,00' in saldo_page
         assert 'Extrato por Conta' in saldo_page
         with patch('src.routes.dashboard.render_template', return_value='ok') as render:
             assert client.get('/financeiro').status_code == 200
             valores = render.call_args.kwargs
-            assert valores['saldo_total'] == Decimal('1105.00')
+            assert valores['saldo_total'] == Decimal('1205.00')
+            cards = {item['conta'].nome: item['saldo'] for item in valores['saldos_por_conta']}
+            assert cards == {'Caixa da empresa': Decimal('75.00'), 'Conta principal': Decimal('1105.00'),
+                             'Poupança empresa': Decimal('25.00')}
             assert valores['pagar_previsto_hoje'] == Decimal('25.00')
             assert valores['receber_previsto_hoje'] == Decimal('50.00')
-            assert valores['disponibilidade_hoje'] == Decimal('1130.00')
+            assert valores['disponibilidade_hoje'] == Decimal('1230.00')
+        painel = client.get('/financeiro')
+        assert painel.status_code == 200
+        painel_texto = painel.get_data(as_text=True)
+        assert 'Caixa da empresa' in painel_texto and 'Conta principal' in painel_texto and 'Poupança empresa' in painel_texto
+        assert 'Conta inativa' not in painel_texto and 'Conta externa' not in painel_texto
+        assert '1.105,00' in painel_texto and '75,00' in painel_texto and '1.205,00' in painel_texto
+        db.session.get(ContaBanco, caixa_id).saldo_inicial = Decimal('-75.00')
+        db.session.commit()
+        painel_negativo = client.get('/financeiro').get_data(as_text=True)
+        assert 'text-danger' in painel_negativo and '-75,00' in painel_negativo
         from src.services.fluxo_relatorio import gerar_relatorio_fluxo
         with app.test_request_context('/'):
             from flask_login import login_user
