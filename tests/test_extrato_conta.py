@@ -94,7 +94,10 @@ def test_extrato_saldos_dashboard_e_csv():
         painel = client.get('/financeiro')
         assert painel.status_code == 200
         painel_texto = painel.get_data(as_text=True)
-        assert 'Caixa da empresa' in painel_texto and 'Conta principal' in painel_texto and 'Poupança empresa' in painel_texto
+        assert 'title="Caixa da empresa"' in painel_texto and 'title="Conta principal"' in painel_texto
+        assert 'title="Poupança empresa"' in painel_texto
+        assert 'Conta Corrente · Banco · 1' in painel_texto and 'Conta Poupança · Banco · 5' in painel_texto
+        assert '>Caixa da empresa</h6>' not in painel_texto and '>Conta principal</h6>' not in painel_texto
         assert 'Conta inativa' not in painel_texto and 'Conta externa' not in painel_texto
         assert '1.105,00' in painel_texto and '75,00' in painel_texto and '1.205,00' in painel_texto
         db.session.get(ContaBanco, caixa_id).saldo_inicial = Decimal('-75.00')

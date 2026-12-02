@@ -78,10 +78,9 @@
 <div class="row mb-4" aria-label="Saldos por conta">
     {% for item in saldos_por_conta %}
     <div class="col-md-6 col-lg-3 mb-3">
-        <div class="ls-card p-4 h-100">
-            <p class="text-muted mb-1">{{ item.conta.tipo or 'Conta bancária' }}{% if item.conta.tipo != 'Caixa' %} · {{ item.conta.banco }}{% endif %}</p>
-            <h6 class="ls-page-title text-break mb-2">{{ item.conta.nome }}</h6>
-            <h4 class="fw-bold mb-0 text-break {{ 'text-danger' if item.saldo < 0 else '' }}">R$ {{ item.saldo|brl }}</h4>
+        <div class="ls-card p-3 h-100" title="{{ item.conta.nome }}">
+            <p class="text-muted small mb-2">{{ item.conta.tipo or 'Conta bancária' }}{% if item.conta.tipo != 'Caixa' %} · {{ item.conta.banco }} · {{ item.conta.numero_conta }}{% if item.conta.dv %}-{{ item.conta.dv }}{% endif %}{% else %} · #{{ item.conta.id }}{% endif %}</p>
+            <h5 class="fw-bold mb-0 text-break {{ 'text-danger' if item.saldo < 0 else '' }}">R$ {{ item.saldo|brl }}</h5>
         </div>
     </div>
     {% endfor %}
