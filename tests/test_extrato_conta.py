@@ -27,7 +27,7 @@ def test_extrato_saldos_dashboard_e_csv():
         db.session.add_all([empresa, outra]); db.session.flush()
         usuario = User(empresa_id=empresa.id, username='extrato', email='extrato@test.local', full_name='Teste', is_active=True, is_admin=True, role='admin')
         usuario.set_password('senha-teste')
-        conta = ContaBanco(empresa_id=empresa.id, nome='Conta principal', banco='Banco', agencia='1', numero_conta='1', saldo_inicial=1000, ativo=True, tipo='Conta Corrente')
+        conta = ContaBanco(empresa_id=empresa.id, nome='Conta principal', banco='Banco', agencia='1', numero_conta='1', saldo_inicial=1000, ativo=True, tipo='Conta Corrente', is_principal=True)
         caixa = ContaBanco(empresa_id=empresa.id, nome='Caixa da empresa', banco='Caixa', agencia='1', numero_conta='4', saldo_inicial=75, ativo=True, tipo='Caixa')
         poupanca = ContaBanco(empresa_id=empresa.id, nome='Poupança empresa', banco='Banco', agencia='1', numero_conta='5', saldo_inicial=25, ativo=True, tipo='Conta Poupança')
         inativa = ContaBanco(empresa_id=empresa.id, nome='Conta inativa', banco='Banco', agencia='1', numero_conta='2', saldo_inicial=200, ativo=False)
@@ -96,14 +96,32 @@ def test_extrato_saldos_dashboard_e_csv():
         painel_texto = painel.get_data(as_text=True)
         assert 'title="Caixa da empresa"' in painel_texto and 'title="Conta principal"' in painel_texto
         assert 'title="Poupança empresa"' in painel_texto
-        assert 'Conta Corrente · Banco · 1' in painel_texto and 'Conta Poupança · Banco · 5' in painel_texto
+        assert 'Conta Corrente · Conta principal' in painel_texto and 'Conta Poupança · Poupança empresa' in painel_texto
+        assert 'Caixa · Caixa da empresa' in painel_texto
+        assert painel_texto.count('saldo-conta-principal" title=') == 1
+        assert 'saldo-principal-indicador">· Principal' in painel_texto
+        assert 'Conta Corrente · Banco · 1' not in painel_texto
+        assert 'Conta Corrente · Conta principal · 1' not in painel_texto
         assert '>Caixa da empresa</h6>' not in painel_texto and '>Conta principal</h6>' not in painel_texto
         assert 'Conta inativa' not in painel_texto and 'Conta externa' not in painel_texto
         assert '1.105,00' in painel_texto and '75,00' in painel_texto and '1.205,00' in painel_texto
+        nova_conta = ContaBanco(empresa_id=empresa_id, nome='Nova conta de testes', banco='Banco',
+                                agencia='1', numero_conta='987654', saldo_inicial=15,
+                                ativo=True, tipo='Conta Corrente')
+        db.session.add(nova_conta)
+        db.session.commit()
+        painel_nova_conta = client.get('/financeiro').get_data(as_text=True)
+        assert 'Conta Corrente · Nova conta de testes' in painel_nova_conta
+        assert '987654' not in painel_nova_conta
         db.session.get(ContaBanco, caixa_id).saldo_inicial = Decimal('-75.00')
         db.session.commit()
         painel_negativo = client.get('/financeiro').get_data(as_text=True)
         assert 'text-danger' in painel_negativo and '-75,00' in painel_negativo
+        db.session.get(ContaBanco, conta_id).is_principal = False
+        db.session.commit()
+        painel_sem_principal = client.get('/financeiro').get_data(as_text=True)
+        assert 'saldo-conta-principal" title=' not in painel_sem_principal
+        assert 'saldo-principal-indicador">· Principal' not in painel_sem_principal
         from src.services.fluxo_relatorio import gerar_relatorio_fluxo
         with app.test_request_context('/'):
             from flask_login import login_user

@@ -3,6 +3,16 @@
 {% block title %}Painel Financeiro{% endblock %}
 
 {% block content %}
+<style>
+    .ls-card.saldo-conta-principal {
+        border: 2px solid var(--ls-accent);
+        box-shadow: 0 10px 26px rgba(37, 99, 235, 0.18);
+    }
+    .saldo-principal-indicador {
+        color: var(--ls-accent);
+        font-weight: 600;
+    }
+</style>
 <div class="row mb-4">
     <div class="col-12">
         <h1 class="display-5 fw-bold ls-page-title">Painel Financeiro</h1>
@@ -78,8 +88,8 @@
 <div class="row mb-4" aria-label="Saldos por conta">
     {% for item in saldos_por_conta %}
     <div class="col-md-6 col-lg-3 mb-3">
-        <div class="ls-card p-3 h-100" title="{{ item.conta.nome }}">
-            <p class="text-muted small mb-2">{{ item.conta.tipo or 'Conta bancária' }}{% if item.conta.tipo != 'Caixa' %} · {{ item.conta.banco }} · {{ item.conta.numero_conta }}{% if item.conta.dv %}-{{ item.conta.dv }}{% endif %}{% else %} · #{{ item.conta.id }}{% endif %}</p>
+        <div class="ls-card p-3 h-100{% if item.conta.is_principal %} saldo-conta-principal{% endif %}" title="{{ item.conta.nome }}">
+            <p class="text-muted small mb-2">{{ item.conta.tipo or 'Conta bancária' }} · {{ item.conta.nome }}{% if item.conta.is_principal %} <span class="saldo-principal-indicador">· Principal</span>{% endif %}</p>
             <h5 class="fw-bold mb-0 text-break {{ 'text-danger' if item.saldo < 0 else '' }}">R$ {{ item.saldo|brl }}</h5>
         </div>
     </div>
